@@ -530,6 +530,9 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
             if (incoming.quotedMessage) {
               metadata.quotedMessage = incoming.quotedMessage;
             }
+            if (incoming.contact && !incoming.fromMe) {
+              metadata.contact = incoming.contact;
+            }
 
             const dbMessage = this.messageRepository.create({
               sessionId: id,
@@ -1047,7 +1050,43 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       throw new BadRequestException('Session is not started');
     }
 
-    return engine.getChats();
+    try {
+      return await engine.getChats();
+    } catch (error) {
+      // WhatsApp Web's in-page chat list can break when WhatsApp changes its client.
+      // Fall back to the chats OpenWA has stored itself so the dashboard keeps working.
+      this.logger.warn(`Engine getChats failed; using stored chats instead`, {
+        sessionId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return this.getStoredChats(id);
+    }
+  }
+
+  /** Chat list built from stored messages: newest chat first, with its latest message. */
+  async getStoredChats(sessionId: string, limit = 200): Promise<ChatSummary[]> {
+    const rows = await this.messageRepository.find({
+      where: { sessionId },
+      order: { timestamp: 'DESC' },
+      take: 3000,
+      select: ['chatId', 'body', 'timestamp', 'type', 'metadata'],
+    });
+    const chats = new Map<string, ChatSummary>();
+    for (const row of rows) {
+      if (!row.chatId || chats.has(row.chatId) || row.chatId.endsWith('status@broadcast')) continue;
+      const isGroup = row.chatId.endsWith('@g.us');
+      const contactName = (row.metadata as { contact?: { pushName?: string; name?: string } } | undefined)?.contact;
+      chats.set(row.chatId, {
+        id: row.chatId,
+        name: contactName?.pushName || contactName?.name || (isGroup ? 'Group' : '+' + row.chatId.split('@')[0]),
+        isGroup,
+        unreadCount: 0,
+        timestamp: Number(row.timestamp) || 0,
+        lastMessage: row.body || (row.type && row.type !== 'text' ? `[${row.type}]` : undefined),
+      });
+      if (chats.size >= limit) break;
+    }
+    return [...chats.values()];
   }
 
   async sendSeen(id: string, chatId: string): Promise<boolean> {
