@@ -1,0 +1,16 @@
+# Overlay for hosts that run a shared Caddy reverse proxy on an external
+# Docker network called `proxy` (Caddy reaches this app as openwa-api:2785).
+#
+#   docker compose -f docker-compose.dev.yml -f docker-compose.proxy.yml up -d --build
+#
+# The API and dashboard are served by the same container on port 2785; no host
+# port is published, so the app is only reachable through the proxy.
+services:
+  openwa:
+    container_name: openwa-api
+    ports: !reset []
+    networks: [proxy, default]
+
+networks:
+  proxy:
+    external: true
