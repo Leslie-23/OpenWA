@@ -7,6 +7,7 @@ import { AutoReplyService } from './auto-reply.service';
 import { AutoReplyMatchType, AutoReplyRule } from './entities/auto-reply-rule.entity';
 import { AutoReplySettings, DEFAULT_BUSINESS_HOURS } from './entities/auto-reply-settings.entity';
 import { AutoReplyContact } from './entities/auto-reply-contact.entity';
+import { AutoReplyAiService } from './auto-reply.ai';
 
 const OPEN = new Date('2026-12-01T10:00:00Z'); // Tuesday 10:00 UTC
 const CLOSED = new Date('2026-12-01T22:00:00Z');
@@ -60,6 +61,7 @@ describe('AutoReplyService.processMessage', () => {
   let sent: string[];
   let service: AutoReplyService;
   let hookManager: { register: jest.Mock; unregister: jest.Mock };
+  let ai: { reply: jest.Mock; isConfigured: jest.Mock };
 
   beforeEach(() => {
     settings = makeSettings();
@@ -77,7 +79,14 @@ describe('AutoReplyService.processMessage', () => {
         return Promise.resolve(c);
       }),
     };
-    const messageRepo = { exists: jest.fn(() => Promise.resolve(hasHistory)) };
+    const messageRepo = {
+      exists: jest.fn(() => Promise.resolve(hasHistory)),
+      find: jest.fn(() => Promise.resolve([])),
+    };
+    ai = {
+      reply: jest.fn(() => Promise.resolve({ text: 'AI answer', handoff: false })),
+      isConfigured: jest.fn(() => true),
+    };
     const messageService = {
       sendText: jest.fn((_s: string, dto: { text: string }) => {
         sent.push(dto.text);
@@ -93,6 +102,7 @@ describe('AutoReplyService.processMessage', () => {
       messageRepo as unknown as Repository<Message>,
       messageService as unknown as MessageService,
       hookManager as unknown as HookManager,
+      ai as unknown as AutoReplyAiService,
     );
   });
 
@@ -137,6 +147,31 @@ describe('AutoReplyService.processMessage', () => {
   it('falls back to "there" when the contact name is unknown', async () => {
     await service.processMessage('sess-1', makeMessage({ contact: undefined }), OPEN);
     expect(sent).toEqual(['Welcome there!']);
+  });
+
+  it('AI answers only when no keyword rule matches, and replaces the away message', async () => {
+    settings = makeSettings({ welcomeEnabled: false, aiEnabled: true });
+    await service.processMessage('sess-1', makeMessage({ body: 'price?' }), OPEN);
+    expect(ai.reply).not.toHaveBeenCalled();
+    await service.processMessage('sess-1', makeMessage({ id: 'wa-2', body: 'do you deliver to Kumasi?' }), CLOSED);
+    expect(ai.reply).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual(['Prices: ...', 'AI answer']);
+  });
+
+  it('pauses the AI in a chat after a handoff', async () => {
+    settings = makeSettings({ welcomeEnabled: false, awayEnabled: false, aiEnabled: true });
+    ai.reply.mockResolvedValueOnce({ text: 'A team member will follow up.', handoff: true });
+    await service.processMessage('sess-1', makeMessage({ body: 'I want to order' }), OPEN);
+    await service.processMessage('sess-1', makeMessage({ id: 'wa-2', body: 'hello?' }), OPEN);
+    expect(sent).toEqual(['A team member will follow up.']);
+    expect(ai.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps working when the AI call fails', async () => {
+    settings = makeSettings({ aiEnabled: true });
+    ai.reply.mockRejectedValueOnce(new Error('groq down'));
+    await service.processMessage('sess-1', makeMessage({ body: 'question' }), CLOSED);
+    expect(sent).toEqual(['Welcome Ama!', "We're closed."]);
   });
 
   it('hook handler never blocks the pipeline and ignores own messages', async () => {

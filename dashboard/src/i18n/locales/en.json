@@ -384,6 +384,16 @@
       "title": "Ignore group chats",
       "description": "Recommended. When off, keyword rules also answer in groups this number belongs to."
     },
+    "ai": {
+      "title": "AI assistant",
+      "description": "When no keyword rule matches, AI answers using your business info and live stock from your website. It never makes up products or prices, and it hands the chat to your team (and goes quiet in that chat for 12 hours) when a person is needed. Replaces the after-hours message when it answers.",
+      "businessInfo": "Business info",
+      "businessInfoPlaceholder": "e.g.\nCaptivating Home Trade, Accra (near …). Open Mon–Sat 9am–6pm.\nDelivery: free in Accra, GHS 50–100 elsewhere, 1–3 days.\nPayment: MoMo, bank transfer, cash on delivery in Accra.\nWarranty: 1 year on new appliances.\nOrders/calls: 024 000 0000",
+      "catalogUrl": "Product feed URL",
+      "catalogUrlHint": "Your website's product list (JSON). Refreshed every 10 minutes, so stock and prices stay current.",
+      "productLinkBase": "Product link prefix",
+      "productLinkBaseHint": "Optional. The product's slug is added to the end so the AI can send customers direct links."
+    },
     "rules": {
       "title": "Keyword replies",
       "description": "When a message contains one of the keywords, the reply is sent. Rules are checked top to bottom (by priority); the first match wins.",
@@ -417,13 +427,16 @@
     "variablesHint": "Variables: {{name}} = customer's WhatsApp name, {{phone}} = their number.",
     "test": {
       "title": "Try it",
-      "description": "Type a message the way a customer would to see which rule answers. Nothing is sent.",
+      "description": "Type a message the way a customer would to see the reply it gets: a keyword rule, or the AI's answer. Nothing is sent.",
       "placeholder": "e.g. how much is delivery?",
       "run": "Test",
       "matched": "Matches rule \"{{name}}\":",
       "noMatch": "No keyword rule matches this message.",
       "open": "Open now",
-      "closedNow": "Closed now — after-hours message applies"
+      "closedNow": "Closed now — after-hours message applies",
+      "aiAnswer": "No keyword rule matched. The AI would answer:",
+      "aiHandoff": "(and hand the chat to your team)",
+      "aiError": "AI not available: {{message}}"
     },
     "unsaved": "You have unsaved changes",
     "allSaved": "All changes saved",

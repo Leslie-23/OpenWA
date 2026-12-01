@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Not, Repository } from 'typeorm';
+import { MessageDirection } from '../message/entities/message.entity';
 import { HookContext, HookManager, HookResult } from '../../core/hooks';
 import { IncomingMessage } from '../../engine/interfaces/whatsapp-engine.interface';
 import { createLogger } from '../../common/services/logger.service';
@@ -17,12 +18,16 @@ import {
   UpdateAutoReplySettingsDto,
 } from './dto';
 import { findMatchingRule, isWithinBusinessHours } from './auto-reply.matcher';
+import { AutoReplyAiService, ChatTurn } from './auto-reply.ai';
 
 const HOOK_OWNER = 'builtin-auto-reply';
 /** Chats that are never auto-replied to (status updates, channels, broadcast lists). */
 const IGNORED_CHAT_SUFFIXES = ['status@broadcast', '@broadcast', '@newsletter'];
 /** Message types whose `body` is the user's text (captions included). */
 const TEXT_TYPES = new Set(['chat', 'text', 'image', 'video', 'document']);
+/** How long the AI stays quiet in a chat after handing it to a human. */
+const AI_HANDOFF_PAUSE_MS = 12 * 60 * 60_000;
+const AI_HISTORY_TURNS = 10;
 
 export type AutoReplySettingsView = Omit<AutoReplySettings, 'session' | 'createdAt' | 'updatedAt'>;
 
@@ -44,6 +49,7 @@ export class AutoReplyService implements OnModuleInit, OnModuleDestroy {
     private readonly messageRepository: Repository<Message>,
     private readonly messageService: MessageService,
     private readonly hookManager: HookManager,
+    private readonly ai: AutoReplyAiService,
   ) {}
 
   onModuleInit(): void {
@@ -95,14 +101,43 @@ export class AutoReplyService implements OnModuleInit, OnModuleDestroy {
       replies.push(settings.welcomeMessage);
     }
 
+    const open = isWithinBusinessHours(settings.businessHours, settings.timezone, now);
+    const customerName = message.contact?.pushName || message.contact?.name || 'there';
+    let aiAnswered = false;
+
     if (message.body && TEXT_TYPES.has(message.type)) {
       const rules = await this.getEnabledRules(sessionId);
       const rule = findMatchingRule(rules, message.body);
-      if (rule) replies.push(rule.reply);
+      if (rule) {
+        replies.push(rule.reply);
+      } else if (settings.aiEnabled && !(contact.aiPausedUntil && contact.aiPausedUntil > now)) {
+        try {
+          const result = await this.ai.reply({
+            businessInfo: settings.businessInfo,
+            catalogUrl: settings.catalogUrl,
+            productLinkBase: settings.productLinkBase,
+            customerName,
+            history: await this.getChatHistory(sessionId, chatId, message.id),
+            message: message.body,
+            isOpen: open,
+          });
+          if (result) {
+            replies.push(result.text);
+            aiAnswered = true;
+            if (result.handoff) {
+              contact.aiPausedUntil = new Date(now.getTime() + AI_HANDOFF_PAUSE_MS);
+              await this.contactRepository.save(contact);
+              this.logger.log('AI handed chat to a human', { sessionId, chatId, action: 'auto_reply_handoff' });
+            }
+          }
+        } catch (err) {
+          this.logger.error(`AI auto-reply failed for ${chatId}`, String(err));
+        }
+      }
     }
 
-    if (settings.awayEnabled && settings.awayMessage?.trim()) {
-      const open = isWithinBusinessHours(settings.businessHours, settings.timezone, now);
+    // The AI already knows whether the business is open, so it replaces the away message.
+    if (!aiAnswered && settings.awayEnabled && settings.awayMessage?.trim()) {
       const cooldownMs = settings.awayCooldownMinutes * 60_000;
       const cooledDown = !contact.lastAwayAt || now.getTime() - contact.lastAwayAt.getTime() >= cooldownMs;
       if (!open && cooledDown) {
@@ -113,7 +148,7 @@ export class AutoReplyService implements OnModuleInit, OnModuleDestroy {
     }
 
     const vars = {
-      name: message.contact?.pushName || message.contact?.name || 'there',
+      name: customerName,
       phone: (message.author || message.from || chatId).split('@')[0],
     };
 
@@ -146,6 +181,23 @@ export class AutoReplyService implements OnModuleInit, OnModuleDestroy {
     return { contact, isNewContact: !hasHistory };
   }
 
+  /** Recent turns of this chat (oldest first) for AI context, excluding the current message. */
+  private async getChatHistory(sessionId: string, chatId: string, currentMessageId: string): Promise<ChatTurn[]> {
+    const rows = await this.messageRepository.find({
+      where: { sessionId, chatId },
+      order: { timestamp: 'DESC' },
+      take: AI_HISTORY_TURNS + 1,
+    });
+    return rows
+      .filter(row => row.waMessageId !== currentMessageId && row.body?.trim())
+      .slice(0, AI_HISTORY_TURNS)
+      .reverse()
+      .map(row => ({
+        role: row.direction === MessageDirection.OUTGOING ? ('assistant' as const) : ('user' as const),
+        content: row.body,
+      }));
+  }
+
   private getEnabledRules(sessionId: string): Promise<AutoReplyRule[]> {
     return this.ruleRepository.find({
       where: { sessionId, enabled: true },
@@ -169,6 +221,10 @@ export class AutoReplyService implements OnModuleInit, OnModuleDestroy {
       timezone: 'UTC',
       businessHours: DEFAULT_BUSINESS_HOURS,
       ignoreGroups: true,
+      aiEnabled: false,
+      businessInfo: null,
+      catalogUrl: null,
+      productLinkBase: null,
     };
   }
 
@@ -198,6 +254,10 @@ export class AutoReplyService implements OnModuleInit, OnModuleDestroy {
       timezone: s.timezone,
       businessHours: s.businessHours,
       ignoreGroups: s.ignoreGroups,
+      aiEnabled: s.aiEnabled,
+      businessInfo: s.businessInfo,
+      catalogUrl: s.catalogUrl,
+      productLinkBase: s.productLinkBase,
     };
   }
 
@@ -266,14 +326,45 @@ export class AutoReplyService implements OnModuleInit, OnModuleDestroy {
   // ── Dry run ───────────────────────────────────────────────────────────────
 
   /** Which rule would answer `text` right now, without sending anything. */
+  /**
+   * Which rule would answer `text` right now, without sending anything. When no rule
+   * matches and Groq is configured, also shows what the AI would answer (even if the AI
+   * switch is still off) so it can be tried before going live.
+   */
   async test(sessionId: string, text: string): Promise<TestAutoReplyResultDto> {
     const settings = await this.getSettings(sessionId);
     const rule = findMatchingRule(await this.getEnabledRules(sessionId), text);
-    return {
+    const isOpen = isWithinBusinessHours(settings.businessHours, settings.timezone);
+    const result: TestAutoReplyResultDto = {
       ruleId: rule?.id ?? null,
       ruleName: rule?.name ?? null,
       reply: rule?.reply ?? null,
-      isOpen: isWithinBusinessHours(settings.businessHours, settings.timezone),
+      isOpen,
+      aiReply: null,
+      aiHandoff: false,
+      aiError: null,
     };
+    if (!rule) {
+      if (!this.ai.isConfigured()) {
+        result.aiError = 'GROQ_API_KEY is not set on the server';
+      } else {
+        try {
+          const ai = await this.ai.reply({
+            businessInfo: settings.businessInfo,
+            catalogUrl: settings.catalogUrl,
+            productLinkBase: settings.productLinkBase,
+            customerName: 'Test customer',
+            history: [],
+            message: text,
+            isOpen,
+          });
+          result.aiReply = ai?.text ?? null;
+          result.aiHandoff = ai?.handoff ?? false;
+        } catch (err) {
+          result.aiError = err instanceof Error ? err.message : String(err);
+        }
+      }
+    }
+    return result;
   }
 }

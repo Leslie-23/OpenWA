@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   Save,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -147,7 +148,12 @@ export function AutoReply() {
   const saveSettingsForm = () => {
     if (!form) return;
     // `enabled` is owned by the master switch, which saves on its own.
-    const rest: Partial<SettingsForm> = { ...form };
+    const rest: Partial<SettingsForm> = {
+      ...form,
+      businessInfo: form.businessInfo?.trim() || null,
+      catalogUrl: form.catalogUrl?.trim() || null,
+      productLinkBase: form.productLinkBase?.trim() || null,
+    };
     delete rest.enabled;
     void persistSettings(rest, 'autoReply.toasts.settingsSaved');
   };
@@ -408,6 +414,54 @@ export function AutoReply() {
                 </div>
               </section>
 
+              <section className="ar-card">
+                <div className="ar-card-header">
+                  <div className="ar-card-title">
+                    <Sparkles size={20} />
+                    <div>
+                      <h2>{t('autoReply.ai.title')}</h2>
+                      <p>{t('autoReply.ai.description')}</p>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={form.aiEnabled}
+                    onChange={value => setForm({ ...form, aiEnabled: value })}
+                    disabled={disabled}
+                    label={t('autoReply.ai.title')}
+                  />
+                </div>
+                <label className="ar-field">
+                  <span>{t('autoReply.ai.businessInfo')}</span>
+                  <textarea
+                    value={form.businessInfo ?? ''}
+                    onChange={event => setForm({ ...form, businessInfo: event.target.value })}
+                    placeholder={t('autoReply.ai.businessInfoPlaceholder')}
+                    rows={6}
+                    disabled={disabled}
+                  />
+                </label>
+                <label className="ar-field">
+                  <span>{t('autoReply.ai.catalogUrl')}</span>
+                  <input
+                    value={form.catalogUrl ?? ''}
+                    onChange={event => setForm({ ...form, catalogUrl: event.target.value })}
+                    placeholder="https://cp-online-zzox.vercel.app/api/products"
+                    disabled={disabled}
+                  />
+                  <small>{t('autoReply.ai.catalogUrlHint')}</small>
+                </label>
+                <label className="ar-field">
+                  <span>{t('autoReply.ai.productLinkBase')}</span>
+                  <input
+                    value={form.productLinkBase ?? ''}
+                    onChange={event => setForm({ ...form, productLinkBase: event.target.value })}
+                    placeholder="https://captivatinghometrade.com/products/"
+                    disabled={disabled}
+                  />
+                  <small>{t('autoReply.ai.productLinkBaseHint')}</small>
+                </label>
+              </section>
+
               <section className="ar-card ar-card-row">
                 <div className="ar-card-title">
                   <div>
@@ -566,8 +620,21 @@ export function AutoReply() {
                         <p>{t('autoReply.test.matched', { name: testResult.ruleName })}</p>
                         <pre>{testResult.reply}</pre>
                       </>
+                    ) : testResult.aiReply ? (
+                      <>
+                        <p>
+                          {t('autoReply.test.aiAnswer')}
+                          {testResult.aiHandoff && ` ${t('autoReply.test.aiHandoff')}`}
+                        </p>
+                        <pre>{testResult.aiReply}</pre>
+                      </>
                     ) : (
-                      <p>{t('autoReply.test.noMatch')}</p>
+                      <>
+                        <p>{t('autoReply.test.noMatch')}</p>
+                        {testResult.aiError && (
+                          <p className="ar-hint">{t('autoReply.test.aiError', { message: testResult.aiError })}</p>
+                        )}
+                      </>
                     )}
                   </div>
                 )}

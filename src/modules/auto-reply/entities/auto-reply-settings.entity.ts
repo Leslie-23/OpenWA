@@ -59,6 +59,22 @@ export class AutoReplySettings {
   @Column({ type: jsonColumnType() })
   businessHours: BusinessHours;
 
+  /** AI fallback: answer messages no keyword rule matched, using businessInfo + the catalog. */
+  @Column({ type: 'boolean', default: false })
+  aiEnabled: boolean;
+
+  /** Free-text facts the AI may use: location, delivery, payment, warranty, contact, etc. */
+  @Column({ type: 'text', nullable: true })
+  businessInfo: string | null;
+
+  /** JSON product feed (array of products) the AI reads stock and prices from. */
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  catalogUrl: string | null;
+
+  /** Prefix for product links; the product slug is appended, e.g. https://shop.com/products/ */
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  productLinkBase: string | null;
+
   /** Group chats are skipped unless this is turned off. */
   @Column({ type: 'boolean', default: true })
   ignoreGroups: boolean;

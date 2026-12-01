@@ -25,4 +25,8 @@ export class AutoReplyContact {
 
   @Column({ type: dateColumnType(), nullable: true, transformer: DateTransformer })
   lastAwayAt: Date | null;
+
+  /** Set when the AI hands the chat to a human; the AI stays quiet in this chat until then. */
+  @Column({ type: dateColumnType(), nullable: true, transformer: DateTransformer })
+  aiPausedUntil: Date | null;
 }

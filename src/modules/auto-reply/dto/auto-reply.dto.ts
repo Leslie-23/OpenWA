@@ -8,6 +8,7 @@ import {
   IsEnum,
   IsInt,
   IsNotEmpty,
+  IsUrl,
   IsOptional,
   IsString,
   Matches,
@@ -191,6 +192,32 @@ export class UpdateAutoReplySettingsDto {
   @IsOptional()
   @IsBoolean()
   ignoreGroups?: boolean;
+
+  @ApiPropertyOptional({ description: 'Answer unmatched messages with AI (Groq)' })
+  @IsOptional()
+  @IsBoolean()
+  aiEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Facts the AI may use: location, delivery, payment, warranty...',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(8000)
+  businessInfo?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: 'https://cp-online-zzox.vercel.app/api/products' })
+  @IsOptional()
+  @IsUrl({ protocols: ['https', 'http'], require_protocol: true })
+  @MaxLength(500)
+  catalogUrl?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: 'https://captivatinghometrade.com/products/' })
+  @IsOptional()
+  @IsUrl({ protocols: ['https', 'http'], require_protocol: true })
+  @MaxLength(500)
+  productLinkBase?: string | null;
 }
 
 export class TestAutoReplyDto {
@@ -212,4 +239,13 @@ export class TestAutoReplyResultDto {
 
   @ApiProperty({ description: 'Whether the business is open right now, per configured hours' })
   isOpen: boolean;
+
+  @ApiPropertyOptional({ nullable: true, description: 'What the AI would answer (only when no rule matched)' })
+  aiReply: string | null;
+
+  @ApiProperty({ description: 'Whether the AI would hand this chat to a human' })
+  aiHandoff: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  aiError: string | null;
 }

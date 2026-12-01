@@ -109,6 +109,10 @@ export interface AutoReplySettings {
   /** 7 entries, Sunday first */
   businessHours: DayHours[];
   ignoreGroups: boolean;
+  aiEnabled: boolean;
+  businessInfo: string | null;
+  catalogUrl: string | null;
+  productLinkBase: string | null;
 }
 
 export interface AutoReplyTestResult {
@@ -116,6 +120,9 @@ export interface AutoReplyTestResult {
   ruleName: string | null;
   reply: string | null;
   isOpen: boolean;
+  aiReply: string | null;
+  aiHandoff: boolean;
+  aiError: string | null;
 }
 
 export interface ApiKey {
