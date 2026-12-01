@@ -1,4 +1,10 @@
-import { AutoReplyAiService, buildSystemPrompt, formatCatalog, HANDOFF_MARKER } from './auto-reply.ai';
+import {
+  AutoReplyAiService,
+  buildSystemPrompt,
+  formatCatalog,
+  HANDOFF_MARKER,
+  toWhatsAppFormatting,
+} from './auto-reply.ai';
 
 const products = [
   {
@@ -24,6 +30,14 @@ describe('formatCatalog', () => {
       '- Electric Kettle | Nasco KEC-1798A | Kitchen Appliances | GHS 210 (was 250) | Brand New | in stock | 1.7L | https://shop.example/products/electric-kettle-df6c06',
     );
     expect(text).toContain('- Old Fridge | GHS 900 | OUT OF STOCK');
+  });
+});
+
+describe('toWhatsAppFormatting', () => {
+  it('converts markdown bold, headings and links', () => {
+    expect(toWhatsAppFormatting('- **TCL Fridge** – GHS 3,500  \n## Options\n[Shop](https://x.com/p)')).toBe(
+      '- *TCL Fridge* – GHS 3,500\n*Options*\nShop: https://x.com/p',
+    );
   });
 });
 

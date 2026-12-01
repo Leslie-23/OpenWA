@@ -323,6 +323,12 @@ export class AutoReplyService implements OnModuleInit, OnModuleDestroy {
     return cleaned;
   }
 
+  /** Let the AI answer again in every chat of this session that it handed to a human. */
+  async resumeAi(sessionId: string): Promise<{ resumed: number }> {
+    const result = await this.contactRepository.update({ sessionId }, { aiPausedUntil: null });
+    return { resumed: result.affected ?? 0 };
+  }
+
   // ── Dry run ───────────────────────────────────────────────────────────────
 
   /** Which rule would answer `text` right now, without sending anything. */

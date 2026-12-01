@@ -9,6 +9,16 @@ const MAX_CATALOG_ITEMS = 300;
 /** The model ends its reply with this when a human must take over. */
 export const HANDOFF_MARKER = '[HANDOFF]';
 
+/** Convert common Markdown the model may emit into WhatsApp formatting. */
+export function toWhatsAppFormatting(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, '*$1*') // **bold** -> *bold*
+    .replace(/__(.+?)__/g, '_$1_')
+    .replace(/^#{1,6}\s+(.+)$/gm, '*$1*') // headings -> bold line
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1: $2') // [text](url) -> text: url
+    .replace(/[ \t]+$/gm, '');
+}
+
 export interface ChatTurn {
   role: 'user' | 'assistant';
   content: string;
@@ -130,7 +140,7 @@ export class AutoReplyAiService {
     if (!raw) return null;
 
     const handoff = raw.includes(HANDOFF_MARKER);
-    const text = raw.split(HANDOFF_MARKER).join('').trim();
+    const text = toWhatsAppFormatting(raw.split(HANDOFF_MARKER).join('')).trim();
     return text ? { text, handoff } : null;
   }
 

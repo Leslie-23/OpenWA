@@ -76,6 +76,15 @@ export class AutoReplyController {
     return this.autoReplyService.deleteRule(sessionId, id);
   }
 
+  @Post('resume-ai')
+  @RequireRole(ApiKeyRole.OPERATOR)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Clear AI handoff pauses so the AI answers again in all chats of this session' })
+  @ApiParam({ name: 'sessionId', description: 'Session ID' })
+  resumeAi(@Param('sessionId') sessionId: string): Promise<{ resumed: number }> {
+    return this.autoReplyService.resumeAi(sessionId);
+  }
+
   @Post('test')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
