@@ -67,6 +67,57 @@ export interface TemplatePayload {
   footer?: string | null;
 }
 
+export type AutoReplyMatchType = 'contains' | 'exact' | 'startsWith' | 'regex';
+
+export interface AutoReplyRule {
+  id: string;
+  sessionId: string;
+  name: string;
+  matchType: AutoReplyMatchType;
+  keywords: string[];
+  reply: string;
+  enabled: boolean;
+  priority: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AutoReplyRulePayload {
+  name: string;
+  matchType: AutoReplyMatchType;
+  keywords: string[];
+  reply: string;
+  enabled?: boolean;
+  priority?: number;
+}
+
+export interface DayHours {
+  open: boolean;
+  start: string;
+  end: string;
+}
+
+export interface AutoReplySettings {
+  sessionId: string;
+  enabled: boolean;
+  welcomeEnabled: boolean;
+  welcomeMessage: string | null;
+  awayEnabled: boolean;
+  awayMessage: string | null;
+  awayCooldownMinutes: number;
+  timezone: string;
+  /** 7 entries, Sunday first */
+  businessHours: DayHours[];
+  ignoreGroups: boolean;
+}
+
+export interface AutoReplyTestResult {
+  ruleId: string | null;
+  ruleName: string | null;
+  reply: string | null;
+  isOpen: boolean;
+}
+
 export interface ApiKey {
   id: string;
   name: string;
@@ -355,6 +406,37 @@ export const templateApi = {
     }),
   delete: (sessionId: string, id: string) =>
     request<void>(`/sessions/${sessionId}/templates/${id}`, { method: 'DELETE' }),
+};
+
+// =============================================================================
+// Auto-Reply API
+// =============================================================================
+
+export const autoReplyApi = {
+  getSettings: (sessionId: string) => request<AutoReplySettings>(`/sessions/${sessionId}/auto-reply/settings`),
+  updateSettings: (sessionId: string, data: Partial<Omit<AutoReplySettings, 'sessionId'>>) =>
+    request<AutoReplySettings>(`/sessions/${sessionId}/auto-reply/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  listRules: (sessionId: string) => request<AutoReplyRule[]>(`/sessions/${sessionId}/auto-reply/rules`),
+  createRule: (sessionId: string, data: AutoReplyRulePayload) =>
+    request<AutoReplyRule>(`/sessions/${sessionId}/auto-reply/rules`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateRule: (sessionId: string, id: string, data: Partial<AutoReplyRulePayload>) =>
+    request<AutoReplyRule>(`/sessions/${sessionId}/auto-reply/rules/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  deleteRule: (sessionId: string, id: string) =>
+    request<void>(`/sessions/${sessionId}/auto-reply/rules/${id}`, { method: 'DELETE' }),
+  test: (sessionId: string, text: string) =>
+    request<AutoReplyTestResult>(`/sessions/${sessionId}/auto-reply/test`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
 };
 
 // =============================================================================

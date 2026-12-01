@@ -3,12 +3,15 @@ import {
   sessionApi,
   webhookApi,
   templateApi,
+  autoReplyApi,
   apiKeyApi,
   auditApi,
   infraApi,
   pluginsApi,
   type Webhook,
   type TemplatePayload,
+  type AutoReplySettings,
+  type AutoReplyRulePayload,
 } from '../services/api';
 
 // ── Query Keys ────────────────────────────────────────────────────────
@@ -20,6 +23,8 @@ export const queryKeys = {
   sessionChats: (sessionId: string) => ['sessions', sessionId, 'chats'] as const,
   webhooks: ['webhooks'] as const,
   templates: (sessionId: string) => ['sessions', sessionId, 'templates'] as const,
+  autoReplySettings: (sessionId: string) => ['sessions', sessionId, 'auto-reply', 'settings'] as const,
+  autoReplyRules: (sessionId: string) => ['sessions', sessionId, 'auto-reply', 'rules'] as const,
   apiKeys: ['apiKeys'] as const,
   logs: (params: { severity?: string; page: number; limit: number }) =>
     ['logs', params] as const,
@@ -190,6 +195,58 @@ export function useDeleteTemplateMutation() {
       templateApi.delete(params.sessionId, params.id),
     onSuccess: (_template, params) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.templates(params.sessionId) });
+    },
+  });
+}
+
+// ── Auto-Reply Queries ───────────────────────────────────────────────
+
+export function useAutoReplySettingsQuery(sessionId: string) {
+  return useQuery({
+    queryKey: queryKeys.autoReplySettings(sessionId),
+    queryFn: () => autoReplyApi.getSettings(sessionId),
+    enabled: !!sessionId,
+  });
+}
+
+export function useUpdateAutoReplySettingsMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (params: { sessionId: string; data: Partial<Omit<AutoReplySettings, 'sessionId'>> }) =>
+      autoReplyApi.updateSettings(params.sessionId, params.data),
+    onSuccess: (settings, params) => {
+      queryClient.setQueryData(queryKeys.autoReplySettings(params.sessionId), settings);
+    },
+  });
+}
+
+export function useAutoReplyRulesQuery(sessionId: string) {
+  return useQuery({
+    queryKey: queryKeys.autoReplyRules(sessionId),
+    queryFn: () => autoReplyApi.listRules(sessionId),
+    enabled: !!sessionId,
+  });
+}
+
+export function useSaveAutoReplyRuleMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (params: { sessionId: string; id?: string; data: Partial<AutoReplyRulePayload> }) =>
+      params.id
+        ? autoReplyApi.updateRule(params.sessionId, params.id, params.data)
+        : autoReplyApi.createRule(params.sessionId, params.data as AutoReplyRulePayload),
+    onSuccess: (_rule, params) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.autoReplyRules(params.sessionId) });
+    },
+  });
+}
+
+export function useDeleteAutoReplyRuleMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (params: { sessionId: string; id: string }) => autoReplyApi.deleteRule(params.sessionId, params.id),
+    onSuccess: (_r, params) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.autoReplyRules(params.sessionId) });
     },
   });
 }

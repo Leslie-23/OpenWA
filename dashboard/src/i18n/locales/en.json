@@ -66,7 +66,8 @@
     "messageTester": "Message Tester",
     "infrastructure": "Infrastructure",
     "plugins": "Plugins",
-    "logs": "Logs"
+    "logs": "Logs",
+    "autoReply": "Auto-Reply"
   },
   "chats": {
     "subtitle": "Send and reply to WhatsApp messages in real time",
@@ -336,6 +337,100 @@
       "deleted": "Template deleted successfully",
       "deleteFailed": "Failed to delete template: {{message}}",
       "copied": "Template name copied"
+    }
+  },
+  "autoReply": {
+    "title": "Auto-Reply",
+    "subtitle": "Answer customers automatically with keyword replies, a welcome message and an after-hours message",
+    "noSessions": "No sessions",
+    "empty": {
+      "noSessionsTitle": "No sessions yet",
+      "noSessionsDesc": "Create and connect a WhatsApp session from the Sessions page first, then set up auto-replies for it here."
+    },
+    "master": {
+      "label": "Auto-reply",
+      "on": "Auto-reply is ON",
+      "off": "Auto-reply is OFF",
+      "description": "Master switch for this number. When off, nothing below is sent. Changes to this switch save instantly."
+    },
+    "welcome": {
+      "title": "Welcome message",
+      "description": "Sent once, the first time a new customer messages you. Customers who chatted before auto-reply was turned on are not greeted.",
+      "placeholder": "Hi {{name}}! 👋 Welcome to our shop. Reply PRICE for our price list or HOURS for our opening hours."
+    },
+    "away": {
+      "title": "After-hours message",
+      "description": "Sent when someone messages outside your business hours. The cooldown stops the same customer from getting it repeatedly.",
+      "placeholder": "Thanks for reaching out! We're closed right now and will reply as soon as we open.",
+      "timezone": "Timezone",
+      "cooldown": "Cooldown (minutes)",
+      "hours": "Business hours",
+      "closed": "Closed"
+    },
+    "groups": {
+      "title": "Ignore group chats",
+      "description": "Recommended. When off, keyword rules also answer in groups this number belongs to."
+    },
+    "rules": {
+      "title": "Keyword replies",
+      "description": "When a message contains one of the keywords, the reply is sent. Rules are checked top to bottom (by priority); the first match wins.",
+      "add": "Add rule",
+      "empty": "No keyword rules yet. Add one, e.g. keywords \"price, how much\" → your price list.",
+      "createTitle": "New keyword rule",
+      "editTitle": "Edit keyword rule",
+      "namePlaceholder": "e.g. Price list",
+      "keywords": "Keywords",
+      "keywordsPlaceholder": "price, how much, cost",
+      "keywordsHint": "Separate with commas. Matching ignores upper/lower case.",
+      "matchType": "Match",
+      "priority": "Priority",
+      "reply": "Reply",
+      "replyPlaceholder": "Hi {{name}}, here are our prices:\n• Item A – GH₵ 50\n• Item B – GH₵ 80",
+      "deleteTitle": "Delete rule",
+      "deleteConfirm": "Delete the rule \"{{name}}\"? This cannot be undone."
+    },
+    "matchTypes": {
+      "contains": "Contains",
+      "exact": "Exact",
+      "startsWith": "Starts with",
+      "regex": "Regex"
+    },
+    "matchTypeHints": {
+      "contains": "Fires when the keyword appears as a whole word or phrase anywhere in the message (\"hi\" won't match \"shipping\").",
+      "exact": "Fires only when the whole message equals the keyword, e.g. a menu option like \"1\".",
+      "startsWith": "Fires when the message begins with the keyword.",
+      "regex": "Advanced: each keyword is a regular expression (case-insensitive)."
+    },
+    "variablesHint": "Variables: {{name}} = customer's WhatsApp name, {{phone}} = their number.",
+    "test": {
+      "title": "Try it",
+      "description": "Type a message the way a customer would to see which rule answers. Nothing is sent.",
+      "placeholder": "e.g. how much is delivery?",
+      "run": "Test",
+      "matched": "Matches rule \"{{name}}\":",
+      "noMatch": "No keyword rule matches this message.",
+      "open": "Open now",
+      "closedNow": "Closed now — after-hours message applies"
+    },
+    "unsaved": "You have unsaved changes",
+    "allSaved": "All changes saved",
+    "days": {
+      "sun": "Sunday",
+      "mon": "Monday",
+      "tue": "Tuesday",
+      "wed": "Wednesday",
+      "thu": "Thursday",
+      "fri": "Friday",
+      "sat": "Saturday"
+    },
+    "toasts": {
+      "enabled": "Auto-reply turned on",
+      "disabled": "Auto-reply turned off",
+      "settingsSaved": "Settings saved",
+      "ruleCreated": "Rule created",
+      "ruleUpdated": "Rule updated",
+      "ruleDeleted": "Rule deleted",
+      "saveFailed": "Could not save: {{message}}"
     }
   },
   "apiKeys": {
