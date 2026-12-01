@@ -34,7 +34,7 @@ function makeMessage(overrides: Partial<IncomingMessage> = {}): IncomingMessage 
     to: 'me@c.us',
     chatId: '233201234567@c.us',
     body: 'hello',
-    type: 'chat',
+    type: 'text',
     timestamp: 0,
     fromMe: false,
     isGroup: false,

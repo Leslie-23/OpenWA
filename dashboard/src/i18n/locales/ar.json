@@ -9,6 +9,8 @@
     "edit": "تعديل",
     "create": "إنشاء",
     "close": "إغلاق",
+    "showApiKey": "إظهار مفتاح API",
+    "hideApiKey": "إخفاء مفتاح API",
     "submit": "إرسال",
     "confirm": "تأكيد",
     "search": "بحث",
@@ -52,9 +54,9 @@
     "dark": "داكن",
     "system": "النظام",
     "label": "المظهر: {{value}}",
-    "appearance": "Appearance",
-    "mode": "Mode",
-    "palette": "Palette"
+    "appearance": "المظهر",
+    "mode": "الوضع",
+    "palette": "لوحة الألوان"
   },
   "nav": {
     "dashboard": "لوحة التحكم",
@@ -227,7 +229,8 @@
       "start": "بدء",
       "stop": "إيقاف",
       "reconnect": "إعادة الاتصال",
-      "delete": "حذف"
+      "delete": "حذف",
+      "killStuck": "Kill Stuck"
     },
     "toasts": {
       "readyTitle": "الجلسة جاهزة",
@@ -242,6 +245,16 @@
       "sessionId": "معرّف الجلسة",
       "lastActive": "آخر نشاط",
       "error": "خطأ"
+    },
+    "forceKill": {
+      "title": "Kill Stuck Session",
+      "message": "Are you sure you want to force-kill session \"{{name}}\"?",
+      "warning": "This will forcefully terminate the WhatsApp browser process. The session may need to be re-scanned on restart.",
+      "confirm": "Kill Session",
+      "successTitle": "Session Killed",
+      "success": "Session has been force-killed. You can restart it now.",
+      "failedTitle": "Force-Kill Failed",
+      "failed": "Failed to force-kill the session."
     }
   },
   "webhooks": {
@@ -454,7 +467,8 @@
       "messageId": "معرّف الرسالة",
       "error": "خطأ"
     },
-    "sendFailed": "فشل إرسال الرسالة"
+    "sendFailed": "فشل إرسال الرسالة",
+    "notOnWhatsApp": "هذا الرقم غير مسجَّل على واتساب"
   },
   "infrastructure": {
     "title": "البنية التحتية",

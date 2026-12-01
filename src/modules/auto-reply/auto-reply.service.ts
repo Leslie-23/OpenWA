@@ -18,7 +18,7 @@ import {
 } from './dto';
 import { findMatchingRule, isWithinBusinessHours } from './auto-reply.matcher';
 
-const HOOK_OWNER = 'auto-reply';
+const HOOK_OWNER = 'builtin-auto-reply';
 /** Chats that are never auto-replied to (status updates, channels, broadcast lists). */
 const IGNORED_CHAT_SUFFIXES = ['status@broadcast', '@broadcast', '@newsletter'];
 /** Message types whose `body` is the user's text (captions included). */

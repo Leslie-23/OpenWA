@@ -1,8 +1,14 @@
 import { EngineFactory } from './engine.factory';
 import { ConfigService } from '@nestjs/config';
 import { PluginLoaderService, PluginType } from '../core/plugins';
+import { BaileysMessageStoreService } from './adapters/baileys-message-store.service';
 
 describe('EngineFactory', () => {
+  const engineBlob = {
+    type: 'whatsapp-web.js',
+    sessionDataPath: '/var/data/sessions',
+    puppeteer: { headless: true, args: ['--no-sandbox'], executablePath: '/usr/bin/chromium-browser' },
+  };
   const buildConfigService = (overrides: Record<string, unknown> = {}): ConfigService => {
     const values: Record<string, unknown> = {
       'engine.type': 'whatsapp-web.js',
@@ -10,44 +16,70 @@ describe('EngineFactory', () => {
       'engine.puppeteer.headless': true,
       'engine.puppeteer.args': ['--no-sandbox'],
       'engine.puppeteer.executablePath': '/usr/bin/chromium-browser',
+      engine: engineBlob,
       ...overrides,
     };
     return { get: jest.fn((key: string) => values[key]) } as unknown as ConfigService;
   };
 
-  it('threads the resolved puppeteer config (executablePath/sessionDataPath) to the plugin — #219', () => {
+  const buildMessageStore = (): BaileysMessageStoreService =>
+    ({ put: jest.fn(), getMessage: jest.fn(), clearSession: jest.fn() }) as unknown as BaileysMessageStoreService;
+
+  it('passes ONLY engine-neutral fields to createEngine (no Puppeteer leak)', () => {
     const createEngine = jest.fn().mockReturnValue({});
     const pluginInstance = { type: PluginType.ENGINE, createEngine };
     const pluginLoader = {
       getPlugin: jest.fn().mockReturnValue({ instance: pluginInstance }),
     } as unknown as PluginLoaderService;
 
-    const factory = new EngineFactory(buildConfigService(), pluginLoader);
-    factory.create({ sessionId: 'sess-1' });
+    const factory = new EngineFactory(buildConfigService(), pluginLoader, buildMessageStore());
+    factory.create({ sessionId: 'sess-1', proxyUrl: 'http://p', proxyType: 'http' });
 
-    // Finding 2: the built-in plugin registers with an empty context config, so the
-    // factory must resolve and pass these through — otherwise sessionDataPath and the
-    // executable path silently fall back to relative-path defaults.
-    expect(createEngine).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sessionId: 'sess-1',
-        sessionDataPath: '/var/data/sessions',
-        headless: true,
-        puppeteerArgs: ['--no-sandbox'],
-        executablePath: '/usr/bin/chromium-browser',
-      }),
+    // Plain-object (not objectContaining) assertion: any browser key (headless/puppeteerArgs/
+    // executablePath/sessionDataPath) leaking into the per-call config would fail this exact match.
+    expect(createEngine).toHaveBeenCalledWith({ sessionId: 'sess-1', proxyUrl: 'http://p', proxyType: 'http' });
+  });
+
+  it('registers the built-in engine with the opaque engine config blob (#219 guarantee moves to context.config)', async () => {
+    const registerBuiltInPlugin = jest.fn();
+    const pluginLoader = {
+      registerBuiltInPlugin,
+      enablePlugin: jest.fn().mockResolvedValue(undefined),
+      getPlugin: jest.fn(),
+    } as unknown as PluginLoaderService;
+
+    const factory = new EngineFactory(buildConfigService(), pluginLoader, buildMessageStore());
+    await factory.onModuleInit();
+
+    expect(registerBuiltInPlugin).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'whatsapp-web.js', type: PluginType.ENGINE }),
+      expect.anything(),
+      engineBlob,
     );
   });
 
-  it('falls back to the direct adapter (with executablePath) when no engine plugin is available', () => {
+  it('registers the built-in baileys engine alongside whatsapp-web.js with the opaque config blob', async () => {
+    const registerBuiltInPlugin = jest.fn();
+    const pluginLoader = {
+      registerBuiltInPlugin,
+      enablePlugin: jest.fn().mockResolvedValue(undefined),
+      getPlugin: jest.fn(),
+    } as unknown as PluginLoaderService;
+
+    const factory = new EngineFactory(buildConfigService(), pluginLoader, buildMessageStore());
+    await factory.onModuleInit();
+
+    const registeredIds = registerBuiltInPlugin.mock.calls.map(call => (call as [{ id: string }])[0].id);
+    expect(registeredIds).toContain('whatsapp-web.js');
+    expect(registeredIds).toContain('baileys');
+  });
+
+  it('falls back to the direct adapter when no engine plugin is available', () => {
     const pluginLoader = {
       getPlugin: jest.fn().mockReturnValue(undefined),
     } as unknown as PluginLoaderService;
 
-    const factory = new EngineFactory(buildConfigService(), pluginLoader);
-
-    // The fallback path must not throw and must produce an engine instance even when
-    // the plugin registry is empty (legacy support).
+    const factory = new EngineFactory(buildConfigService(), pluginLoader, buildMessageStore());
     expect(() => factory.create({ sessionId: 'sess-2' })).not.toThrow();
   });
 });

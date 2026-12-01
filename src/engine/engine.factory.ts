@@ -4,7 +4,9 @@ import { IWhatsAppEngine } from './interfaces/whatsapp-engine.interface';
 import { WhatsAppWebJsAdapter } from './adapters/whatsapp-web-js.adapter';
 import { PluginLoaderService, PluginType, IEnginePlugin, PluginManifest } from '../core/plugins';
 import { WhatsAppWebJsPlugin } from '../plugins/engines/whatsapp-web-js';
+import { BaileysPlugin } from '../plugins/engines/baileys';
 import { createLogger } from '../common/services/logger.service';
+import { BaileysMessageStoreService } from './adapters/baileys-message-store.service';
 
 export interface EngineCreateOptions {
   sessionId: string;
@@ -20,6 +22,7 @@ export class EngineFactory implements OnModuleInit {
   constructor(
     private readonly configService: ConfigService,
     private readonly pluginLoader: PluginLoaderService,
+    private readonly baileysMessageStore: BaileysMessageStoreService,
   ) {
     this.engineType = this.configService.get<string>('engine.type') ?? 'whatsapp-web.js';
   }
@@ -42,7 +45,26 @@ export class EngineFactory implements OnModuleInit {
     };
 
     const wwjsPlugin = new WhatsAppWebJsPlugin();
-    this.pluginLoader.registerBuiltInPlugin(wwjsManifest, wwjsPlugin);
+    // Supply the engine config sub-tree (engine.* from configuration.ts) as an opaque blob;
+    // the plugin reads its own namespace (puppeteer.*, sessionDataPath) from context.config.
+    this.pluginLoader.registerBuiltInPlugin(wwjsManifest, wwjsPlugin, this.configService.get('engine') ?? {});
+
+    // Register Baileys as a second built-in engine plugin. Same opaque engine blob; the plugin
+    // reads only its own namespace (baileys.authDir) from context.config.
+    const baileysManifest: PluginManifest = {
+      id: 'baileys',
+      name: 'Baileys Engine',
+      version: '1.0.0',
+      type: PluginType.ENGINE,
+      description: 'Baileys (WebSocket, no-browser) engine adapter',
+      main: 'index.ts',
+      provides: ['whatsapp-engine'],
+    };
+    this.pluginLoader.registerBuiltInPlugin(
+      baileysManifest,
+      new BaileysPlugin(this.baileysMessageStore),
+      this.configService.get('engine') ?? {},
+    );
 
     // Auto-enable the configured engine
     try {
@@ -65,20 +87,13 @@ export class EngineFactory implements OnModuleInit {
     const enginePlugin = this.pluginLoader.getPlugin(this.engineType);
 
     if (enginePlugin?.instance && this.isEnginePlugin(enginePlugin.instance)) {
+      // Engine-neutral per-call config only. Engine-specific config (e.g. Puppeteer for
+      // whatsapp-web.js) is supplied to the plugin as an opaque blob via context.config at
+      // registration, so the factory never assembles browser-shaped fields.
       return enginePlugin.instance.createEngine({
         sessionId: options.sessionId,
         proxyUrl: options.proxyUrl,
         proxyType: options.proxyType,
-        // Resolve engine runtime config here (the built-in plugin registers with an
-        // empty context config) so sessionDataPath / puppeteer settings honour the
-        // environment instead of falling back to relative-path defaults.
-        sessionDataPath: this.configService.get<string>('engine.sessionDataPath') ?? './data/sessions',
-        headless: this.configService.get<boolean>('engine.puppeteer.headless') ?? true,
-        puppeteerArgs: this.configService.get<string[]>('engine.puppeteer.args') ?? [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-        ],
-        executablePath: this.configService.get<string>('engine.puppeteer.executablePath'),
       }) as IWhatsAppEngine;
     }
 

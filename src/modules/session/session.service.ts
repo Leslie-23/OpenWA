@@ -8,7 +8,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
-import { Repository, In, Not, IsNull, DataSource } from 'typeorm';
+import { Repository, In, Not, IsNull, DataSource, FindManyOptions } from 'typeorm';
 import { Session, SessionStatus } from './entities/session.entity';
 import { Message, MessageDirection, MessageStatus } from '../message/entities/message.entity';
 import { CreateSessionDto } from './dto';
@@ -18,13 +18,19 @@ import {
   EngineStatus,
   ChatSummary,
   ChatState,
+  DeliveryStatus,
   IncomingMessage,
+  ReactionEvent,
 } from '../../engine/interfaces/whatsapp-engine.interface';
 import { createLogger } from '../../common/services/logger.service';
 import { EventsGateway } from '../events/events.gateway';
 import { WebhookService } from '../webhook/webhook.service';
 import { HookManager } from '../../core/hooks';
-import { ackToMessageStatus, ackStatusTransitionFrom } from '../message/message-status.util';
+import {
+  deliveryStatusToMessageStatus,
+  deliveryStatusToAck,
+  ackStatusTransitionFrom,
+} from '../message/message-status.util';
 
 interface ReconnectState {
   attempts: number;
@@ -33,12 +39,57 @@ interface ReconnectState {
   baseDelay: number;
 }
 
+// Reconnect-backoff bounds. An OPERATOR-supplied session.config feeds this math, so the values
+// are coerced + clamped: a non-numeric value would otherwise make the delay NaN (setTimeout fires
+// at 0 — relaunch storm) and the terminal guard `attempts >= NaN` always false (unbounded loop).
+const RECONNECT_BASE_DELAY_MIN_MS = 1000;
+const RECONNECT_BASE_DELAY_MAX_MS = 300_000;
+const RECONNECT_MAX_ATTEMPTS_CAP = 20;
+const RECONNECT_DELAY_CAP_MS = 3_600_000;
+/**
+ * Delay before retrying an ack UPDATE that matched 0 rows. A fast delivered/read ack can arrive before
+ * the send's 2nd save (which writes waMessageId) has committed, so the first UPDATE finds no row. One
+ * retry after this delay closes that race; the forward-only transition guard keeps it idempotent.
+ */
+export const ACK_RECONCILE_DELAY_MS = 750;
+
+const clampNumber = (n: number, min: number, max: number): number => Math.min(Math.max(n, min), max);
+
+/** Coerce + clamp the untyped session.config reconnect knobs to finite, bounded values. Defaults
+ *  (5000ms / 5 attempts) are preserved; a legitimate `maxReconnectAttempts: 0` (disable) is kept. */
+export function resolveReconnectConfig(
+  config: { maxReconnectAttempts?: unknown; reconnectBaseDelay?: unknown } | null,
+): { maxAttempts: number; baseDelay: number } {
+  const baseRaw = Number(config?.reconnectBaseDelay);
+  const baseDelay = clampNumber(
+    Number.isFinite(baseRaw) ? baseRaw : 5000,
+    RECONNECT_BASE_DELAY_MIN_MS,
+    RECONNECT_BASE_DELAY_MAX_MS,
+  );
+  const attemptsRaw = Number(config?.maxReconnectAttempts);
+  const maxAttempts = Math.floor(
+    clampNumber(Number.isFinite(attemptsRaw) ? attemptsRaw : 5, 0, RECONNECT_MAX_ATTEMPTS_CAP),
+  );
+  return { maxAttempts, baseDelay };
+}
+
+/** Clamp a computed backoff delay finite and within setTimeout's safe range (a huge value would
+ *  overflow its 32-bit ms field and fire immediately). */
+export function clampReconnectDelay(rawDelay: number, baseDelay: number): number {
+  return clampNumber(Number.isFinite(rawDelay) ? rawDelay : baseDelay, 0, RECONNECT_DELAY_CAP_MS);
+}
+
 @Injectable()
 export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicationBootstrap {
   private readonly logger = createLogger('SessionService');
 
   // In-memory map of active engine instances
   private engines: Map<string, IWhatsAppEngine> = new Map();
+  // Bounded cache for inline @lid -> phone resolution (#263), keyed `${sessionId}:${lid}`. Caches
+  // misses (null) too, so a chatty unmapped sender isn't re-queried on every message (which also
+  // reduces engine rate-limit pressure). Best-effort feature, so staleness is acceptable.
+  private readonly lidPhoneCache = new Map<string, string | null>();
+  private static readonly LID_PHONE_CACHE_MAX = 5000;
   // Transient, human-readable reason for the most recent terminal engine failure,
   // keyed by session id. Surfaced on read so the dashboard can explain a FAILED
   // status; cleared when the session re-initializes or becomes ready.
@@ -47,11 +98,26 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   // Reconnection state per session
   private reconnectStates: Map<string, ReconnectState> = new Map();
 
+  // Last session.status value dispatched to webhooks per session. Some engines signal one transition
+  // via BOTH onStateChanged and a dedicated callback (onQRCode/onDisconnected), so this guards the
+  // webhook POST against firing the same status twice. Cleared on delete().
+  private readonly lastDispatchedStatus = new Map<string, SessionStatus>();
+
   // Sessions currently being stopped/deleted. An in-flight executeReconnect awaits
   // engine init, so a stop/delete during that window could re-register an engine AFTER
   // teardown (orphan). stop()/delete() add the id here; executeReconnect checks it after its
   // awaits and destroys any engine it just created; start() clears it (intentional restart).
   private stoppingSessions: Set<string> = new Set();
+
+  // Sessions whose engine is mid-initialization (a start() is in flight). Reserved synchronously
+  // in start() so a near-simultaneous second start() can't pass the engines.has() check during the
+  // awaited hook and orphan an engine the lifecycle could never destroy.
+  private initializingSessions: Set<string> = new Set();
+
+  // Serializes the read-modify-write of a message's reactions map per `${sessionId}:${waMessageId}`,
+  // so two concurrent reaction events on the same message don't clobber each other (both read the
+  // same snapshot, both full-row save, last writer wins). Entries are deleted once their chain drains.
+  private reactionChains: Map<string, Promise<void>> = new Map();
 
   constructor(
     @InjectRepository(Session, 'data')
@@ -128,23 +194,56 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   }
 
   async onModuleDestroy(): Promise<void> {
-    // Clean up all engines on shutdown
-    for (const [sessionId, engine] of this.engines) {
-      this.logger.log(`Destroying engine for session ${sessionId}`, {
-        sessionId,
-        action: 'shutdown',
-      });
-      await engine.destroy();
-    }
-    this.engines.clear();
-
-    // Clear all reconnect timers
+    // Stop reconnect timers FIRST so nothing reschedules mid-teardown, and so this always runs even
+    // if an engine.destroy() below hangs or throws.
     for (const [, state] of this.reconnectStates) {
       if (state.timer) {
         clearTimeout(state.timer);
       }
     }
     this.reconnectStates.clear();
+
+    // Destroy engines in parallel, each isolated + time-bounded, so one stuck Chromium can neither
+    // stall the shutdown nor abort teardown of the other sessions.
+    await Promise.allSettled(
+      [...this.engines].map(([sessionId, engine]) => this.destroyEngineSafely(sessionId, engine)),
+    );
+    this.engines.clear();
+  }
+
+  /** Destroy one engine, isolating + time-bounding failures so shutdown can't be stalled or aborted. */
+  private async destroyEngineSafely(sessionId: string, engine: IWhatsAppEngine): Promise<void> {
+    this.logger.log(`Destroying engine for session ${sessionId}`, { sessionId, action: 'shutdown' });
+    await this.teardownEngineSafely(sessionId, engine, e => e.destroy(), 'destroy');
+  }
+
+  /**
+   * Run an engine teardown (destroy/disconnect), isolating + time-bounding failures so a stuck
+   * Chromium/socket can neither hang nor abort the caller. Always resolves — the caller is then free
+   * to reconcile the engines Map and proceed with DB cleanup regardless of teardown outcome.
+   */
+  private async teardownEngineSafely(
+    sessionId: string,
+    engine: IWhatsAppEngine,
+    teardown: (e: IWhatsAppEngine) => Promise<void>,
+    label: 'destroy' | 'disconnect' | 'force-destroy',
+  ): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        teardown(engine),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`engine.${label}() timed out`)), 10_000);
+        }),
+      ]);
+    } catch (err) {
+      this.logger.error(`Failed to ${label} engine for session ${sessionId}`, String(err), {
+        sessionId,
+        action: `engine_${label}_failed`,
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async create(dto: CreateSessionDto): Promise<Session> {
@@ -182,10 +281,15 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     return saved;
   }
 
-  async findAll(): Promise<Session[]> {
-    const sessions = await this.sessionRepository.find({
-      order: { createdAt: 'DESC' },
-    });
+  async findAll(allowedSessions?: string[] | null): Promise<Session[]> {
+    // A session-restricted key only lists its own sessions; an unrestricted key (null/empty
+    // allowlist) lists all — mirroring the ApiKeyGuard allowedSessions model so a scoped key
+    // cannot enumerate every session through this aggregate route.
+    const options: FindManyOptions<Session> = { order: { createdAt: 'DESC' } };
+    if (allowedSessions && allowedSessions.length > 0) {
+      options.where = { id: In(allowedSessions) };
+    }
+    const sessions = await this.sessionRepository.find(options);
     return sessions.map(session => this.attachLastError(session));
   }
 
@@ -223,71 +327,84 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     // Cancel any reconnection attempts
     this.cancelReconnect(id);
 
-    // Stop engine if running
-    const engine = this.engines.get(id);
-    if (engine) {
-      await engine.destroy();
-      this.engines.delete(id);
-    }
+    try {
+      // Stop engine if running — time-bounded + isolated so a stuck Chromium destroy() can't wedge
+      // the delete; the Map is reconciled and the DB removal proceeds regardless of the outcome.
+      const engine = this.engines.get(id);
+      if (engine) {
+        await this.teardownEngineSafely(id, engine, e => e.destroy(), 'destroy');
+        this.engines.delete(id);
+      }
 
-    // Execute hook BEFORE delete so plugins can access session data
-    await this.hookManager.execute(
-      'session:deleted',
-      {
-        id: session.id,
-        name: session.name,
-        phone: session.phone,
-        pushName: session.pushName,
-      },
-      {
+      // Execute hook BEFORE delete so plugins can access session data
+      await this.hookManager.execute(
+        'session:deleted',
+        {
+          id: session.id,
+          name: session.name,
+          phone: session.phone,
+          pushName: session.pushName,
+        },
+        {
+          sessionId: id,
+          source: 'SessionService',
+        },
+      );
+
+      // DB removal is NOT best-effort: a genuine failure must surface (500) rather than be swallowed.
+      await this.dataSource.transaction(async manager => {
+        await manager.remove(session);
+      });
+      this.logger.log(`Session deleted: ${session.name}`, {
         sessionId: id,
-        source: 'SessionService',
-      },
-    );
-
-    await this.dataSource.transaction(async manager => {
-      await manager.remove(session);
-    });
-    this.logger.log(`Session deleted: ${session.name}`, {
-      sessionId: id,
-      action: 'delete',
-    });
+        action: 'delete',
+      });
+    } finally {
+      // Always clear the teardown mark so a later recreate/start with this id isn't suppressed.
+      this.stoppingSessions.delete(id);
+      this.lastDispatchedStatus.delete(id);
+    }
   }
 
   async start(id: string): Promise<Session> {
     const session = await this.findOne(id);
 
+    // Reserve the slot SYNCHRONOUSLY (same tick as the has() check) so two near-simultaneous
+    // start() calls can't both pass the check and orphan an engine — the has() -> engines.set()
+    // window spans the awaited hook below. The second caller is rejected; the finally clears the
+    // reservation on success AND failure so a failed start never wedges at "already starting".
     if (this.engines.has(id)) {
       throw new BadRequestException('Session is already started');
     }
+    if (this.initializingSessions.has(id)) {
+      throw new BadRequestException('Session is already starting');
+    }
+    this.initializingSessions.add(id);
 
-    // A fresh start intentionally (re-)creates the engine — clear any stale stop/delete mark.
-    this.stoppingSessions.delete(id);
+    try {
+      // A fresh start intentionally (re-)creates the engine — clear any stale stop/delete mark.
+      this.stoppingSessions.delete(id);
 
-    // Execute hook before starting
-    await this.hookManager.execute(
-      'session:starting',
-      { sessionId: id },
-      {
-        sessionId: id,
-        source: 'SessionService',
-      },
-    );
+      // Execute hook before starting
+      await this.hookManager.execute(
+        'session:starting',
+        { sessionId: id },
+        {
+          sessionId: id,
+          source: 'SessionService',
+        },
+      );
 
-    // Initialize reconnect state
-    const config = session.config as {
-      maxReconnectAttempts?: number;
-      reconnectBaseDelay?: number;
-    } | null;
-    this.reconnectStates.set(id, {
-      attempts: 0,
-      timer: null,
-      maxAttempts: config?.maxReconnectAttempts ?? 5,
-      baseDelay: config?.reconnectBaseDelay ?? 5000,
-    });
+      // Initialize reconnect state from the (untrusted) opaque session.config — coerced + clamped
+      // so a poisoned value can't drive a NaN/immediate-relaunch storm or an unbounded loop.
+      const { maxAttempts, baseDelay } = resolveReconnectConfig(session.config);
+      this.reconnectStates.set(id, { attempts: 0, timer: null, maxAttempts, baseDelay });
 
-    await this.initializeEngine(id, session);
-    return this.findOne(id);
+      await this.initializeEngine(id, session);
+      return this.findOne(id);
+    } finally {
+      this.initializingSessions.delete(id);
+    }
   }
 
   private async initializeEngine(id: string, session: Session): Promise<void> {
@@ -312,11 +429,13 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     await this.updateStatus(id, SessionStatus.INITIALIZING);
 
     await engine.initialize({
-      onQRCode: (): void => {
+      onQRCode: (qr: string): void => {
         this.logger.log('QR code generated', {
           sessionId: id,
           action: 'qr_generated',
         });
+
+        void this.webhookService.dispatch(id, 'session.qr', { sessionId: id, qr });
 
         // Execute hook for QR event
         void this.hookManager.execute(
@@ -337,6 +456,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
           pushName,
           action: 'ready',
         });
+
+        void this.webhookService.dispatch(id, 'session.authenticated', { sessionId: id, phone, pushName });
 
         // Execute hook for ready event
         void this.hookManager.execute(
@@ -364,6 +485,11 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
         });
       },
       onMessage: (message): void => {
+        // Status/Story posts arrive via the inbound path for some engines; don't persist or webhook them.
+        // Mirrors the isStatusBroadcast guard in onMessageCreate below.
+        if (message.isStatusBroadcast) {
+          return;
+        }
         this.logger.debug(`Message received from ${message.from}`, {
           sessionId: id,
           messageId: message.id,
@@ -381,7 +507,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
             sessionId: id,
             source: 'Engine',
           })
-          .then(({ continue: shouldContinue, data: finalMessage }) => {
+          .then(async ({ continue: shouldContinue, data: finalMessage }) => {
             if (!shouldContinue) {
               // Plugin stopped processing (e.g., auto-reply handled it)
               return;
@@ -389,6 +515,14 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
 
             // Persist the incoming message so the dashboard chats view can render history.
             const incoming: IncomingMessage = finalMessage;
+
+            // Inline @lid -> phone resolution (#263), opt-in via RESOLVE_LID_TO_PHONE. Best-effort:
+            // attaches senderPhone (digits or null) before persist/dispatch so webhook/ws consumers
+            // get it in a single pass. Only for privacy-id senders, so no lookup for normal numbers.
+            if (process.env.RESOLVE_LID_TO_PHONE === 'true' && incoming.isLidSender && !incoming.fromMe) {
+              incoming.senderPhone = await this.resolveSenderPhone(id, incoming.author ?? incoming.from);
+            }
+
             const metadata: Record<string, unknown> = {};
             if (incoming.media) {
               metadata.media = incoming.media;
@@ -419,7 +553,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
             void this.webhookService.dispatch(id, 'message.received', finalMessage);
             // Emit real-time event to WebSocket clients
             this.eventsGateway.emitMessage(id, finalMessage);
-          });
+          })
+          .catch(err => this.logger.error(`onMessage handler failed for ${id}`, String(err)));
       },
       onMessageCreate: (message): void => {
         // `message_create` fires for every message the account creates, including sends composed on a
@@ -429,9 +564,9 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
           return;
         }
 
-        // Status/Story posts (`status@broadcast`) are account-created but not real conversations;
-        // don't emit `message.sent` for them.
-        if (message.to === 'status@broadcast' || message.chatId === 'status@broadcast') {
+        // Status/Story posts are account-created but not real conversations; don't emit `message.sent`
+        // for them. The adapter flags these (the engine-specific pseudo-JID stays out of this layer).
+        if (message.isStatusBroadcast) {
           return;
         }
 
@@ -460,50 +595,87 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
             void this.webhookService.dispatch(id, 'message.sent', finalMessage);
             // Emit real-time event to WebSocket clients (as message.sent, not message.received)
             this.eventsGateway.emitMessageSent(id, finalMessage);
-          });
+          })
+          .catch(err => this.logger.error(`onMessageCreate handler failed for ${id}`, String(err)));
       },
-      onMessageAck: (messageId, ack): void => {
-        this.logger.debug(`Message ack: ${messageId} -> ${ack}`, {
+      onMessageAck: (messageId, status: DeliveryStatus): void => {
+        this.logger.debug(`Message ack: ${messageId} -> ${status}`, {
           sessionId: id,
           messageId,
-          ack,
+          status,
           action: 'message_ack',
         });
 
-        // Reflect real delivery state on the stored message (#220): ack=2 -> delivered, >=3 -> read,
-        // <0 -> failed. A send that never reaches ack>=2 stays SENT — visibly "not delivered".
+        // Reflect real delivery state on the stored message (#220): delivered/read/failed advance the
+        // stored status; pending/sent carry no upgrade (it's already SENT — visibly "not delivered").
         // The UPDATE is guarded to the allowed prior statuses so delivery state only ADVANCES: an
         // out-of-order/late ack cannot downgrade a higher status, which also makes these
         // fire-and-forget writes race-safe at the DB level.
-        const status = ackToMessageStatus(ack);
-        if (status) {
-          void this.messageRepository
-            // Scope by sessionId: waMessageId is unique per account/chat, not global —
-            // an ack on one session must never advance a same-id row in another session.
-            .update({ sessionId: id, waMessageId: messageId, status: In(ackStatusTransitionFrom(status)) }, { status })
-            .then(result => {
-              // affected:0 — the row was not advanced: either the send's 2nd save (which sets
-              // waMessageId) hasn't committed yet, or the status is already at/above the target.
-              if (result.affected === 0) {
-                this.logger.debug(`Message ack ${messageId}: no status row advanced to ${status} (ack=${ack})`, {
-                  sessionId: id,
-                  messageId,
-                  ack,
-                  action: 'message_ack_noop',
-                });
-              }
+        const messageStatus = deliveryStatusToMessageStatus(status);
+        if (messageStatus) {
+          // Scope by sessionId: waMessageId is unique per account/chat, not global — an ack on one
+          // session must never advance a same-id row in another session. The In() guard makes the
+          // UPDATE forward-only (a late/out-of-order ack can't downgrade) and idempotent on retry.
+          const advanceAck = (): Promise<number> =>
+            this.messageRepository
+              .update(
+                { sessionId: id, waMessageId: messageId, status: In(ackStatusTransitionFrom(messageStatus)) },
+                { status: messageStatus },
+              )
+              .then(result => result.affected ?? 0);
+
+          const logNoop = (): void =>
+            this.logger.debug(`Message ack ${messageId}: no status row advanced to ${messageStatus} (${status})`, {
+              sessionId: id,
+              messageId,
+              status,
+              action: 'message_ack_noop',
             });
+
+          const onAckError = (err: unknown): void =>
+            this.logger.error(`Failed to advance ack for ${messageId}`, String(err));
+
+          void advanceAck()
+            .then(affected => {
+              if (affected > 0) return;
+              // affected:0 — most likely the send's 2nd save (which writes waMessageId) hasn't committed
+              // yet, so the row isn't matchable. Each ack is one-shot (WhatsApp won't necessarily resend),
+              // so retry ONCE after a short delay to close that race rather than leave it stuck at SENT.
+              const timer = setTimeout(() => {
+                void advanceAck()
+                  .then(retried => {
+                    if (retried === 0) logNoop();
+                  })
+                  .catch(onAckError);
+              }, ACK_RECONCILE_DELAY_MS);
+              timer.unref?.();
+            })
+            .catch(onAckError);
         }
+
+        // Push the live delivery/read tick to the dashboard over the websocket (neutral status).
+        this.eventsGateway.emitMessageAck(id, { messageId, status });
 
         // Dispatch the delivery/read receipt to webhooks (#155). Outgoing `message.sent` is handled
         // solely by `onMessageCreate`, so the ack path deliberately does NOT emit `message.sent`.
         // `id` mirrors the field every other message.* webhook carries (and the idempotency key
-        // resolver reads); `messageId` is kept for backward compatibility.
-        void this.webhookService.dispatch(id, 'message.ack', { id: messageId, messageId, ack });
+        // resolver reads). `ack` is a deprecated legacy field kept for backward compatibility —
+        // new consumers should read the neutral `status`.
+        void this.webhookService.dispatch(id, 'message.ack', {
+          id: messageId,
+          messageId,
+          status,
+          ack: deliveryStatusToAck(status),
+        });
 
         // Surface delivery failures actively so consumers don't have to poll for them (#220).
-        if (ack < 0) {
-          void this.webhookService.dispatch(id, 'message.failed', { id: messageId, messageId, ack });
+        if (status === 'failed') {
+          void this.webhookService.dispatch(id, 'message.failed', {
+            id: messageId,
+            messageId,
+            status,
+            ack: deliveryStatusToAck(status),
+          });
         }
       },
       onMessageRevoked: (message): void => {
@@ -535,28 +707,18 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
           action: 'message_reaction_received',
         });
 
-        void this.messageRepository
-          .findOne({ where: { sessionId: id, waMessageId: event.messageId } })
-          .then(async msg => {
-            if (!msg) return;
-            const metadata = msg.metadata || {};
-            const reactions = (metadata.reactions as Record<string, string>) || {};
-
-            if (!event.reaction) {
-              delete reactions[event.senderId];
-            } else {
-              reactions[event.senderId] = event.reaction;
-            }
-
-            metadata.reactions = reactions;
-            msg.metadata = metadata;
-            await this.messageRepository.save(msg);
-
-            this.eventsGateway.emitMessageReaction(id, { ...event, reactions });
-          })
-          .catch(err => {
-            this.logger.error(`Failed to update message reaction: ${event.messageId}`, String(err));
-          });
+        // Serialize per message so two concurrent reactions don't read the same snapshot and clobber
+        // each other on the full-row save. A prior chain's failure must not block later reactions.
+        const key = `${id}:${event.messageId}`;
+        const prior = this.reactionChains.get(key) ?? Promise.resolve();
+        const next = prior.catch(() => undefined).then(() => this.applyReaction(id, event));
+        this.reactionChains.set(key, next);
+        void next.finally(() => {
+          // Clean up only if no newer reaction chained after us, so the map can't leak per message.
+          if (this.reactionChains.get(key) === next) {
+            this.reactionChains.delete(key);
+          }
+        });
       },
       onDisconnected: (reason: string): void => {
         this.logger.warn(`Session disconnected: ${reason}`, {
@@ -564,6 +726,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
           reason,
           action: 'disconnected',
         });
+
+        void this.webhookService.dispatch(id, 'session.disconnected', { sessionId: id, reason });
 
         // Execute hook for disconnected event
         void this.hookManager.execute(
@@ -620,6 +784,33 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     });
   }
 
+  /**
+   * Apply one reaction event to the stored message's reactions map (read-modify-write of the JSON
+   * column). Invoked through the per-message serialization chain in onMessageReaction, so concurrent
+   * reactions on the same message run sequentially and don't clobber each other.
+   */
+  private async applyReaction(id: string, event: ReactionEvent): Promise<void> {
+    try {
+      const msg = await this.messageRepository.findOne({ where: { sessionId: id, waMessageId: event.messageId } });
+      if (!msg) return;
+
+      const metadata = msg.metadata || {};
+      const reactions = (metadata.reactions as Record<string, string>) || {};
+      if (!event.reaction) {
+        delete reactions[event.senderId];
+      } else {
+        reactions[event.senderId] = event.reaction;
+      }
+      metadata.reactions = reactions;
+      msg.metadata = metadata;
+      await this.messageRepository.save(msg);
+
+      this.eventsGateway.emitMessageReaction(id, { ...event, reactions });
+    } catch (err) {
+      this.logger.error(`Failed to update message reaction: ${event.messageId}`, String(err));
+    }
+  }
+
   private scheduleReconnect(id: string, session: Session): void {
     const state = this.reconnectStates.get(id);
     if (!state) return;
@@ -630,11 +821,19 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
         attempts: state.attempts,
         action: 'reconnect_failed',
       });
+      // Don't leave the session silently stuck DISCONNECTED — mark it terminally FAILED with a reason
+      // so findOne/findAll surface it via `lastError` and the dashboard shows it needs a restart.
+      this.sessionErrors.set(id, `Reconnection failed after ${state.attempts} attempts — restart the session.`);
+      void this.updateStatus(id, SessionStatus.FAILED);
       return;
     }
 
-    // Exponential backoff: baseDelay * 2^attempts (with jitter)
-    const delay = state.baseDelay * Math.pow(2, state.attempts) + Math.random() * 1000;
+    // Exponential backoff: baseDelay * 2^attempts (with jitter), clamped finite + within
+    // setTimeout's safe range so the timer can't overflow and fire immediately.
+    const delay = clampReconnectDelay(
+      state.baseDelay * Math.pow(2, state.attempts) + Math.random() * 1000,
+      state.baseDelay,
+    );
     state.attempts++;
 
     this.logger.log(
@@ -706,16 +905,45 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     // Cancel any reconnection attempts
     this.cancelReconnect(id);
 
+    // Disconnect the engine — time-bounded + isolated so a stuck socket can't wedge the stop; the
+    // Map is reconciled regardless. (The stop mark is intentionally left set, matching the prior
+    // behaviour: a later start() clears it; it guards against a late reconnect resurrecting the id.)
     const engine = this.engines.get(id);
-
     if (engine) {
-      await engine.disconnect();
+      await this.teardownEngineSafely(id, engine, e => e.disconnect(), 'disconnect');
       this.engines.delete(id);
     }
 
     this.logger.log(`Session stopped: ${session.name}`, {
       sessionId: id,
       action: 'stop',
+    });
+    await this.updateStatus(id, SessionStatus.DISCONNECTED);
+    return this.findOne(id);
+  }
+
+  /**
+   * Force-recover a stuck session: SIGKILL its engine's own resources (a wedged Chromium for the
+   * whatsapp-web.js engine) and tear it down, even when a normal stop()/delete() can't because the
+   * engine is hung. Mirrors stop()'s lifecycle (stop-mark + cancel-reconnect + bounded, isolated
+   * teardown + Map reconciliation) but uses the engine's forceDestroy().
+   */
+  async forceKill(id: string): Promise<Session> {
+    const session = await this.findOne(id);
+
+    // Mark as tearing down BEFORE cleanup so an in-flight reconnect can't resurrect it.
+    this.stoppingSessions.add(id);
+    this.cancelReconnect(id);
+
+    const engine = this.engines.get(id);
+    if (engine) {
+      await this.teardownEngineSafely(id, engine, e => e.forceDestroy(), 'force-destroy');
+      this.engines.delete(id);
+    }
+
+    this.logger.warn(`Session force-killed: ${session.name}`, {
+      sessionId: id,
+      action: 'force_kill',
     });
     await this.updateStatus(id, SessionStatus.DISCONNECTED);
     return this.findOne(id);
@@ -765,6 +993,34 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
 
   getEngine(id: string): IWhatsAppEngine | undefined {
     return this.engines.get(id);
+  }
+
+  /**
+   * Best-effort resolution of a privacy-id sender (`@lid`) to a phone number for inline attachment on
+   * incoming messages (#263). Cached per session (incl. misses). Never throws — returns null on any
+   * failure or when the engine isn't available. Gated by the caller on `RESOLVE_LID_TO_PHONE`.
+   */
+  private async resolveSenderPhone(sessionId: string, contactId: string): Promise<string | null> {
+    const key = `${sessionId}:${contactId}`;
+    const cached = this.lidPhoneCache.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    let phone: string | null;
+    try {
+      phone = (await this.getEngine(sessionId)?.resolveContactPhone(contactId)) ?? null;
+    } catch {
+      phone = null;
+    }
+    // Bounded FIFO eviction: Map preserves insertion order, so the first key is the oldest.
+    if (this.lidPhoneCache.size >= SessionService.LID_PHONE_CACHE_MAX) {
+      for (const oldest of this.lidPhoneCache.keys()) {
+        this.lidPhoneCache.delete(oldest);
+        break;
+      }
+    }
+    this.lidPhoneCache.set(key, phone);
+    return phone;
   }
 
   async getGroups(id: string): Promise<{ id: string; name: string; linkedParentJID?: string | null }[]> {
@@ -836,6 +1092,13 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     });
     // Emit real-time event to connected WebSocket clients
     this.eventsGateway.emitSessionStatus(id, status);
+    // Mirror the status change to subscribed webhooks. Some engines signal one transition via both
+    // onStateChanged AND a dedicated callback (onQRCode/onDisconnected), which would POST the same
+    // status twice — dispatch only when the status actually changed from the last one we sent.
+    if (this.lastDispatchedStatus.get(id) !== status) {
+      this.lastDispatchedStatus.set(id, status);
+      void this.webhookService.dispatch(id, 'session.status', { sessionId: id, status });
+    }
   }
 
   /**

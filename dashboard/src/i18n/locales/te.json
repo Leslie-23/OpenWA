@@ -9,6 +9,8 @@
     "edit": "ఎడిట్ చేయి",
     "create": "సృష్టించు",
     "close": "మూసివేయి",
+    "showApiKey": "API కీని చూపు",
+    "hideApiKey": "API కీని దాచు",
     "submit": "సమర్పించు",
     "confirm": "ధృవీకరించు",
     "search": "వెతుకు",
@@ -52,9 +54,9 @@
     "dark": "డార్క్",
     "system": "సిస్టమ్",
     "label": "థీమ్: {{value}}",
-    "appearance": "Appearance",
-    "mode": "Mode",
-    "palette": "Palette"
+    "appearance": "రూపం",
+    "mode": "మోడ్",
+    "palette": "రంగుల పలక"
   },
   "nav": {
     "dashboard": "డ్యాష్‌బోర్డ్",
@@ -227,7 +229,8 @@
       "start": "ప్రారంభించు",
       "stop": "ఆపివేయి",
       "reconnect": "మళ్లీ కనెక్ట్ చేయి",
-      "delete": "తొలగించు"
+      "delete": "తొలగించు",
+      "killStuck": "Kill Stuck"
     },
     "toasts": {
       "readyTitle": "సెషన్ సిద్ధంగా ఉంది",
@@ -242,6 +245,16 @@
       "sessionId": "సెషన్ ID",
       "lastActive": "చివరిసారి యాక్టివ్",
       "error": "లోపం"
+    },
+    "forceKill": {
+      "title": "Kill Stuck Session",
+      "message": "Are you sure you want to force-kill session \"{{name}}\"?",
+      "warning": "This will forcefully terminate the WhatsApp browser process. The session may need to be re-scanned on restart.",
+      "confirm": "Kill Session",
+      "successTitle": "Session Killed",
+      "success": "Session has been force-killed. You can restart it now.",
+      "failedTitle": "Force-Kill Failed",
+      "failed": "Failed to force-kill the session."
     }
   },
   "webhooks": {
@@ -454,7 +467,8 @@
       "messageId": "సందేశం ID",
       "error": "లోపం"
     },
-    "sendFailed": "సందేశాన్ని పంపడం విఫలమైంది"
+    "sendFailed": "సందేశాన్ని పంపడం విఫలమైంది",
+    "notOnWhatsApp": "ఈ నంబర్ WhatsAppలో నమోదు కాలేదు"
   },
   "infrastructure": {
     "title": "ఇన్‌ఫ్రాస్ట్రక్చర్",

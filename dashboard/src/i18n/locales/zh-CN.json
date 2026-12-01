@@ -9,6 +9,8 @@
     "edit": "编辑",
     "create": "创建",
     "close": "关闭",
+    "showApiKey": "显示 API 密钥",
+    "hideApiKey": "隐藏 API 密钥",
     "submit": "提交",
     "confirm": "确认",
     "search": "搜索",
@@ -52,9 +54,9 @@
     "dark": "深色",
     "system": "跟随系统",
     "label": "主题：{{value}}",
-    "appearance": "Appearance",
-    "mode": "Mode",
-    "palette": "Palette"
+    "appearance": "外观",
+    "mode": "模式",
+    "palette": "调色板"
   },
   "nav": {
     "dashboard": "仪表盘",
@@ -227,7 +229,8 @@
       "start": "启动",
       "stop": "停止",
       "reconnect": "重新连接",
-      "delete": "删除"
+      "delete": "删除",
+      "killStuck": "Kill Stuck"
     },
     "toasts": {
       "readyTitle": "会话就绪",
@@ -242,6 +245,16 @@
       "sessionId": "会话 ID",
       "lastActive": "上次活跃",
       "error": "错误"
+    },
+    "forceKill": {
+      "title": "Kill Stuck Session",
+      "message": "Are you sure you want to force-kill session \"{{name}}\"?",
+      "warning": "This will forcefully terminate the WhatsApp browser process. The session may need to be re-scanned on restart.",
+      "confirm": "Kill Session",
+      "successTitle": "Session Killed",
+      "success": "Session has been force-killed. You can restart it now.",
+      "failedTitle": "Force-Kill Failed",
+      "failed": "Failed to force-kill the session."
     }
   },
   "webhooks": {
@@ -454,7 +467,8 @@
       "messageId": "消息 ID",
       "error": "错误"
     },
-    "sendFailed": "发送消息失败"
+    "sendFailed": "发送消息失败",
+    "notOnWhatsApp": "该号码未在 WhatsApp 注册"
   },
   "infrastructure": {
     "title": "基础设施",

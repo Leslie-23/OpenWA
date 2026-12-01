@@ -9,6 +9,8 @@
     "edit": "Modifica",
     "create": "Crea",
     "close": "Chiudi",
+    "showApiKey": "Mostra la chiave API",
+    "hideApiKey": "Nascondi la chiave API",
     "submit": "Invia",
     "confirm": "Conferma",
     "search": "Cerca",
@@ -52,16 +54,16 @@
     "dark": "Scuro",
     "system": "Sistema",
     "label": "Tema: {{value}}",
-    "appearance": "Appearance",
-    "mode": "Mode",
-    "palette": "Palette"
+    "appearance": "Aspetto",
+    "mode": "Modalità",
+    "palette": "Tavolozza"
   },
   "nav": {
     "dashboard": "Dashboard",
     "sessions": "Sessioni",
     "chats": "Chat",
     "webhooks": "Webhook",
-    "templates": "Templates",
+    "templates": "Modelli",
     "apiKeys": "Chiavi API",
     "messageTester": "Tester Messaggi",
     "infrastructure": "Infrastruttura",
@@ -227,7 +229,8 @@
       "start": "Avvia",
       "stop": "Ferma",
       "reconnect": "Riconnetti",
-      "delete": "Elimina"
+      "delete": "Elimina",
+      "killStuck": "Kill Stuck"
     },
     "toasts": {
       "readyTitle": "Sessione Pronta",
@@ -242,6 +245,16 @@
       "sessionId": "ID Sessione",
       "lastActive": "Ultima Attività",
       "error": "Errore"
+    },
+    "forceKill": {
+      "title": "Kill Stuck Session",
+      "message": "Are you sure you want to force-kill session \"{{name}}\"?",
+      "warning": "This will forcefully terminate the WhatsApp browser process. The session may need to be re-scanned on restart.",
+      "confirm": "Kill Session",
+      "successTitle": "Session Killed",
+      "success": "Session has been force-killed. You can restart it now.",
+      "failedTitle": "Force-Kill Failed",
+      "failed": "Failed to force-kill the session."
     }
   },
   "webhooks": {
@@ -294,48 +307,48 @@
     }
   },
   "templates": {
-    "title": "Templates",
-    "subtitle": "Create reusable message templates for each WhatsApp session",
-    "createTitle": "Create Template",
-    "editTitle": "Edit Template",
-    "newTemplate": "New Template",
-    "createTemplate": "Create Template",
-    "saveChanges": "Save Changes",
-    "viewOnly": "View Only",
-    "noSessions": "No sessions",
-    "sessionHint": "Saved under {{name}}",
-    "namePlaceholder": "e.g., order-confirmation",
-    "header": "Header",
-    "headerPlaceholder": "Optional intro line",
-    "body": "Body",
-    "bodyPlaceholder": "Hi {{customer}}, your order {{orderId}} is ready.",
-    "footer": "Footer",
-    "footerPlaceholder": "Optional closing line",
-    "previewTitle": "Preview",
-    "previewValuePlaceholder": "Sample value",
-    "previewEmpty": "Start writing a template to preview it here.",
-    "noPlaceholders": "Use {{name}} placeholders to test substitutions.",
-    "savedTitle": "Saved Templates",
-    "count": "{{count}} total",
-    "deleteTitle": "Delete Template",
-    "deleteConfirm": "Delete template \"{{name}}\"? This action cannot be undone.",
+    "title": "Modelli",
+    "subtitle": "Crea modelli di messaggio riutilizzabili per ogni sessione WhatsApp",
+    "createTitle": "Crea Modello",
+    "editTitle": "Modifica Modello",
+    "newTemplate": "Nuovo Modello",
+    "createTemplate": "Crea Modello",
+    "saveChanges": "Salva modifiche",
+    "viewOnly": "Visualizza soltanto",
+    "noSessions": "Nessuna sessione",
+    "sessionHint": "Salvato sotto {{name}}",
+    "namePlaceholder": "ad es., conferma-ordine",
+    "header": "Intestazione",
+    "headerPlaceholder": "Linea introduttiva facoltativa",
+    "body": "Corpo",
+    "bodyPlaceholder": "Ciao {{customer}}, il tuo ordine {{orderId}} è pronto.",
+    "footer": "Piè di pagina",
+    "footerPlaceholder": "Linea di chiusura facoltativa",
+    "previewTitle": "Anteprima",
+    "previewValuePlaceholder": "Valore campione",
+    "previewEmpty": "Inizia a scrivere un modello per visualizzarne l'anteprima qui.",
+    "noPlaceholders": "Usa {{name}} segnaposto per testare le sostituzioni.",
+    "savedTitle": "Modelli salvati",
+    "count": "{{count}} totale",
+    "deleteTitle": "Elimina modello",
+    "deleteConfirm": "Eliminare il modello \"{{name}}\"? Questa azione non può essere annullata.",
     "actions": {
-      "copyName": "Copy template name"
+      "copyName": "Copia il nome del modello"
     },
     "empty": {
-      "title": "No templates saved",
-      "description": "Create a reusable template to speed up common replies and notifications.",
-      "noSessionsTitle": "No sessions available",
-      "noSessionsDesc": "Create a WhatsApp session before adding templates."
+      "title": "Nessun modello salvato",
+      "description": "Crea un modello riutilizzabile per velocizzare le risposte e le notifiche più comuni..",
+      "noSessionsTitle": "Nessuna sessione disponibile",
+      "noSessionsDesc": "Crea una sessione WhatsApp prima di aggiungere i modelli."
     },
     "toasts": {
-      "created": "Template created successfully",
-      "createFailed": "Failed to create template: {{message}}",
-      "updated": "Template updated successfully",
-      "updateFailed": "Failed to update template: {{message}}",
-      "deleted": "Template deleted successfully",
-      "deleteFailed": "Failed to delete template: {{message}}",
-      "copied": "Template name copied"
+      "created": "Modello creato con successo",
+      "createFailed": "Impossibile creare il modello: {{message}}",
+      "updated": "Modello aggiornato correttamente",
+      "updateFailed": "Impossibile aggiornare il modello: {{message}}",
+      "deleted": "Modello eliminato con successo",
+      "deleteFailed": "Impossibile eliminare il modello: {{message}}",
+      "copied": "Nome del modello copiato"
     }
   },
   "apiKeys": {
@@ -388,7 +401,7 @@
     }
   },
   "logs": {
-    "title": "Registri di Controllo",
+    "title": "Log di Controllo",
     "subtitle": "Traccia ed esamina tutte le azioni API e gli eventi di sistema",
     "exportCsv": "Esporta CSV",
     "searchPlaceholder": "Cerca nei log...",
@@ -407,8 +420,8 @@
       "severity": "Gravità"
     },
     "empty": {
-      "title": "Nessun registro trovato",
-      "description": "I registri di controllo appariranno qui man mano che verranno eseguite le azioni"
+      "title": "Nessun log trovato",
+      "description": "I log di audit appariranno qui man mano che verranno eseguite le azioni"
     }
   },
   "messageTester": {
@@ -454,11 +467,12 @@
       "messageId": "ID Messaggio",
       "error": "Errore"
     },
-    "sendFailed": "Impossibile inviare il messaggio"
+    "sendFailed": "Impossibile inviare il messaggio",
+    "notOnWhatsApp": "Questo numero non è registrato su WhatsApp"
   },
   "infrastructure": {
     "title": "Infrastruttura",
-    "subtitle": "Configura le impostazioni del server, del database, della cache, dello storage e del motore",
+    "subtitle": "Configura le impostazioni del server, del database, della cache, dell'archiviazione e del motore",
     "saveConfig": "Salva Configurazione",
     "saving": "Salvataggio...",
     "server": {
@@ -523,7 +537,7 @@
       "passwordOptional": "(opzionale)"
     },
     "storage": {
-      "title": "Configurazione Storage",
+      "title": "Configurazione di Archiviazione",
       "local": "Filesystem Locale",
       "localDesc": "Memorizza i file multimediali localmente",
       "s3": "Amazon S3",
