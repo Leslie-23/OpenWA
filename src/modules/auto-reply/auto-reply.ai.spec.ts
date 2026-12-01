@@ -1,8 +1,11 @@
 import {
   AutoReplyAiService,
+  buildCatalogContext,
   buildSystemPrompt,
   formatCatalog,
   HANDOFF_MARKER,
+  rateLimitWaitMs,
+  selectRelevantProducts,
   toWhatsAppFormatting,
 } from './auto-reply.ai';
 
@@ -30,6 +33,39 @@ describe('formatCatalog', () => {
       '- Electric Kettle | Nasco KEC-1798A | Kitchen Appliances | GHS 210 (was 250) | Brand New | in stock | 1.7L | https://shop.example/products/electric-kettle-df6c06',
     );
     expect(text).toContain('- Old Fridge | GHS 900 | OUT OF STOCK');
+  });
+});
+
+describe('selectRelevantProducts', () => {
+  const catalog = [
+    { name: 'Nasco Upright Refrigerator', category: 'Refrigerators', price: 1349 },
+    { name: 'TCL Double Door Refrigerator', category: 'Refrigerators', price: 3500 },
+    { name: 'Samsung 55" Smart TV', category: 'Televisions', price: 7000 },
+    { name: 'Electric Kettle', category: 'Kitchen Appliances', price: 210 },
+  ];
+
+  it('maps everyday words to product names (fridge -> refrigerator, tv)', () => {
+    expect(selectRelevantProducts(catalog, 'hi i would like to buy a fridge').map(p => p.name)).toEqual([
+      'Nasco Upright Refrigerator',
+      'TCL Double Door Refrigerator',
+    ]);
+    expect(selectRelevantProducts(catalog, 'do you have a samsung tv?')[0].name).toBe('Samsung 55" Smart TV');
+  });
+
+  it('returns nothing for small talk, and the context still lists categories', () => {
+    expect(selectRelevantProducts(catalog, 'hello good morning')).toEqual([]);
+    const context = buildCatalogContext(catalog, 'hello', null);
+    expect(context).toContain('- Refrigerators: 2 items (GHS 1349–3500)');
+    expect(context).toContain('No specific products matched');
+  });
+});
+
+describe('rateLimitWaitMs', () => {
+  it('reads Retry-After or the "try again in" hint', () => {
+    expect(rateLimitWaitMs('3', '')).toBe(3250);
+    expect(rateLimitWaitMs(null, 'Please try again in 12.5s. Need more')).toBe(12750);
+    expect(rateLimitWaitMs(null, 'try again in 1m2.5s')).toBe(62750);
+    expect(rateLimitWaitMs(null, 'nothing')).toBeNull();
   });
 });
 
