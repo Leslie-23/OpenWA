@@ -3,7 +3,7 @@ import { createLogger } from '../../common/services/logger.service';
 import { assertSafeFetchUrl } from '../../common/security/ssrf-guard';
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+const DEFAULT_MODEL = 'openai/gpt-oss-120b';
 const CATALOG_TTL_MS = 10 * 60_000;
 const MAX_CATALOG_ITEMS = 300;
 /** The model ends its reply with this when a human must take over. */
@@ -98,10 +98,15 @@ export class AutoReplyAiService {
     }
 
     const catalog = input.catalogUrl ? await this.getCatalog(input.catalogUrl, input.productLinkBase) : '';
+    const model = process.env.GROQ_MODEL?.trim() || DEFAULT_MODEL;
+    // Reasoning models (gpt-oss, qwen3) spend tokens thinking before they answer: keep the
+    // thinking short and leave enough room so the answer isn't cut off.
+    const reasoning = /gpt-oss|qwen3/i.test(model);
     const body = {
-      model: process.env.GROQ_MODEL?.trim() || DEFAULT_MODEL,
+      model,
       temperature: 0.3,
-      max_tokens: 500,
+      max_tokens: reasoning ? 2000 : 500,
+      ...(reasoning ? { reasoning_effort: /gpt-oss/i.test(model) ? 'low' : 'none', reasoning_format: 'hidden' } : {}),
       messages: [
         { role: 'system', content: buildSystemPrompt(input, catalog) },
         ...input.history,
